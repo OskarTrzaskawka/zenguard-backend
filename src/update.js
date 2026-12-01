@@ -66,7 +66,7 @@ async function malShare(out) {
     .filter((d) => !s.malShareDays.includes(d));
   for (const d of days) {
     const txt = await fetchText(`https://malshare.com/daily/${d}/malshare_fileList.${d}.sha256.txt`, 'MalShare');
-    for (const l of txt.split('\n')) { const h = l.trim(); if (isSha256(h)) out.sha.push([h, 'MalShare.Malware']); }
+    for (const l of txt.split('\n')) { const h = l.trim(); if (isSha256(h)) out.sha.push([h, 'ZG.Malware.Generic']); }
     s.malShareDays.push(d);
     await sleep(500);
   }
@@ -78,7 +78,7 @@ async function malShare(out) {
     if (!res.ok) throw new Error(`MalShare API: HTTP ${res.status}`);
     const list = await res.json();
     let n = 0;
-    for (const x of list) { if (isSha256(x.sha256 || '')) { out.sha.push([x.sha256, 'MalShare.Malware']); n++; } }
+    for (const x of list) { if (isSha256(x.sha256 || '')) { out.sha.push([x.sha256, 'ZG.Malware.Generic']); n++; } }
     log(`MalShare API: ${n} SHA-256`);
   }
 }
@@ -125,7 +125,7 @@ async function otx(out) {
     for (const p of j.results || []) {
       for (const i of p.indicators || []) {
         const t = i.type, v = String(i.indicator || '').trim();
-        if (t === 'FileHash-SHA256' && isSha256(v)) { out.sha.push([v, 'OTX.Malware']); n++; }
+        if (t === 'FileHash-SHA256' && isSha256(v)) { out.sha.push([v, 'ZG.Malware.Generic']); n++; }
         else if (t === 'FileHash-MD5' && isMd5(v)) { out.md5.push(v.toLowerCase()); n++; }
         else if (t === 'domain' || t === 'hostname') { out.hosts.push(v.toLowerCase()); n++; }
         else if (t === 'URL') { out.urls.push(v); n++; }
@@ -152,7 +152,7 @@ async function hybridAnalysis(out) {
   let n = 0;
   for (const d of j.data || []) {
     const malicious = d.threat_level_human === 'malicious' || d.verdict === 'malicious' || (d.threat_score ?? 0) >= 70;
-    if (malicious && isSha256(d.sha256 || '')) { out.sha.push([d.sha256, d.vx_family || 'HybridAnalysis.Malware']); n++; }
+    if (malicious && isSha256(d.sha256 || '')) { out.sha.push([d.sha256, d.vx_family || 'ZG.Malware.Generic']); n++; }
   }
   log(`Hybrid Analysis: ${n} SHA-256`);
 }
