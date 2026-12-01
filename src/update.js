@@ -149,6 +149,29 @@ async function otx(out) {
 }
 
 // ======================================================================
+//  MalwareBazaar API: ostatnie próbki APK / DEX (baza dla telefonów)
+// ======================================================================
+
+async function bazaarAndroid(out) {
+  let n = 0;
+  for (const type of ['apk', 'dex']) {
+    const res = await fetch('https://mb-api.abuse.ch/api/v1/', {
+      method: 'POST',
+      headers: { 'Auth-Key': cfg.abuseKey, 'User-Agent': cfg.userAgent, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ query: 'get_file_type', file_type: type, limit: '1000' }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const j = await res.json();
+    if (j.query_status !== 'ok') continue; // np. "no_results"
+    for (const d of j.data || []) {
+      if (isSha256(d.sha256_hash || '')) { out.android.push([d.sha256_hash, d.signature || 'ZG.Malware.Generic']); n++; }
+    }
+    await sleep(1000);
+  }
+  log(`MalwareBazaar Android (API): ${n} próbek APK/DEX`);
+}
+
+// ======================================================================
 //  Hybrid Analysis (opcjonalnie, klucz HYBRID_ANALYSIS_KEY)
 // ======================================================================
 
@@ -205,15 +228,22 @@ async function runUpdate() {
     // --- pliki ---
     if (cfg.abuseKey) {
       const k = encodeURIComponent(cfg.abuseKey);
+      // Pełny eksport pobieramy, dopóki nie uda się raz dla bazy PC i raz dla bazy Android
+      // (flaga ustawiana dopiero PO udanym pobraniu – limit 429 od abuse.ch = ponowna próba w następnej rundzie).
       await step('MalwareBazaar', async () => {
-        await abuseSource('MalwareBazaar', `https://mb-api.abuse.ch/v2/files/exports/${k}/${s.bazaarFullDone && s.androidBootstrapDone ? 'recent.csv' : 'full.csv.zip'}`, out);
+        const full = !s.bazaarFullDone || !s.bazaarAndroidDone;
+        await abuseSource('MalwareBazaar', `https://mb-api.abuse.ch/v2/files/exports/${k}/${full ? 'full.csv.zip' : 'recent.csv'}`, out);
         s.bazaarFullDone = true;
+        if (full) s.bazaarAndroidDone = true;
       });
       await step('ThreatFox', async () => {
-        await abuseSource('ThreatFox', `https://threatfox-api.abuse.ch/v2/files/exports/${k}/${s.threatFoxFullDone && s.androidBootstrapDone ? 'recent.csv' : 'full.csv.zip'}`, out);
+        const full = !s.threatFoxFullDone || !s.threatFoxAndroidDone;
+        await abuseSource('ThreatFox', `https://threatfox-api.abuse.ch/v2/files/exports/${k}/${full ? 'full.csv.zip' : 'recent.csv'}`, out);
         s.threatFoxFullDone = true;
+        if (full) s.threatFoxAndroidDone = true;
       });
-      if (s.bazaarFullDone && s.threatFoxFullDone) s.androidBootstrapDone = true;
+      // najnowsze próbki na Androida z API MalwareBazaar – baza telefonu rośnie od razu, niezależnie od eksportów
+      await step('MalwareBazaar Android', () => bazaarAndroid(out));
       await step('URLhaus', () => abuseSource('URLhaus', `https://urlhaus-api.abuse.ch/v2/files/exports/${k}/recent.csv`, out));
     } else {
       log('UWAGA: brak ABUSECH_KEY – pomijam MalwareBazaar, ThreatFox i URLhaus');
