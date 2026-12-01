@@ -144,14 +144,14 @@ async function otx(out) {
 // ======================================================================
 
 async function hybridAnalysis(out) {
-  const res = await fetch('https://www.hybrid-analysis.com/api/v2/feed/latest', {
+  const res = await fetch('https://hybrid-analysis.com/api/v2/feed/latest', {
     headers: { 'api-key': cfg.hybridKey, 'User-Agent': 'Falcon Sandbox', accept: 'application/json' },
   });
   if (!res.ok) throw new Error(`Hybrid Analysis: HTTP ${res.status}`);
   const j = await res.json();
   let n = 0;
   for (const d of j.data || []) {
-    const malicious = d.verdict === 'malicious' || (d.threat_score ?? 0) >= 70;
+    const malicious = d.threat_level_human === 'malicious' || d.verdict === 'malicious' || (d.threat_score ?? 0) >= 70;
     if (malicious && isSha256(d.sha256 || '')) { out.sha.push([d.sha256, d.vx_family || 'HybridAnalysis.Malware']); n++; }
   }
   log(`Hybrid Analysis: ${n} SHA-256`);
