@@ -19,6 +19,7 @@ const state = {
   web: { seq: 0, count: 0, file: null },
   virusShare: { latest: 511, done: [] },
   malShareDays: [],
+  otxSince: null,
   bazaarFullDone: false,
   threatFoxFullDone: false,
   lastRun: null,
@@ -27,6 +28,7 @@ const state = {
 
 // Zbiór znanych SHA-256 (64-bitowy prefiks jako BigInt → mało pamięci, kolizje praktycznie niemożliwe).
 const knownSha = new Set();
+let md5Dirty = false;
 const key = (hex) => BigInt('0x' + hex.slice(0, 16));
 
 async function init() {
@@ -81,11 +83,16 @@ async function addMd5List(hashes) {
   if (hashes.length === 0) return 0;
   state.md5.seq++;
   state.md5.count += hashes.length;
+  md5Dirty = true;
   await writeGz(path.join(filesDir, `md5-delta-${state.md5.seq}.txt.gz`), hashes);
   return hashes.length;
 }
 
-async function finishMd5() { await rebuildFull('md5', state.md5); }
+async function finishMd5() {
+  if (!md5Dirty && state.md5.full) return;
+  await rebuildFull('md5', state.md5);
+  md5Dirty = false;
+}
 
 async function rebuildFull(kind, s) {
   const deltas = await deltaFiles(kind);
@@ -126,7 +133,7 @@ async function manifest() {
     generated: state.lastRun,
     sha256: await pack('sha256', state.sha),
     md5: await pack('md5', state.md5),
-    web: { count: state.web.count, file: state.web.file },
+    web: { seq: state.web.seq, count: state.web.count, file: state.web.file },
   };
 }
 

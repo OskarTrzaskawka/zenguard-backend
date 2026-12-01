@@ -4,12 +4,21 @@ services:
     container_name: zenguard-backend
     restart: unless-stopped
     env_file: .env
+    environment:
+      PORT: 7892
+      DATA_DIR: /data
+    # Port dostępny tylko lokalnie – z internetu ruch idzie przez nginx/Caddy (HTTPS) na update.themurphybot.com.
+    # Żeby wystawić go bezpośrednio (bez domeny), zmień na "7892:7892".
     ports:
-      - "${PUBLIC_PORT:-8080}:8080"
+      - "127.0.0.1:${PUBLIC_PORT:-7892}:7892"
     volumes:
       - zenguard-data:/data
-    # Pełne zrzuty abuse.ch są duże; 1 GB RAM wystarcza z zapasem
     mem_limit: 1g
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   zenguard-data:

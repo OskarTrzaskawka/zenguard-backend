@@ -9,6 +9,22 @@ zapisuje je u siebie i udostępnia aplikacjom ZenGuard. Aplikacje pobierają wsz
 
 Autor: [Oskar Trzaskawka](https://github.com/OskarTrzaskawka) · Pomoc: [Discord](https://discord.gg/U5fzuzbgkF)
 
+## Szybka instalacja na VPS (update.themurphybot.com)
+
+1. W DNS domeny dodaj rekord **A**: `update` → IP Twojego VPS (w Cloudflare może być pomarańczowa chmurka).
+2. Na VPS wpisz:
+
+```bash
+sudo su
+ABUSECH_KEY=TWOJ_KLUCZ_ABUSE_CH bash <(curl -fsSL https://raw.githubusercontent.com/OskarTrzaskawka/zenguard-backend/main/install.sh)
+```
+
+Skrypt: instaluje Dockera, pobiera kod do `/opt/zenguard-backend`, tworzy `.env`, uruchamia kontener na porcie **7892**
+(dostępnym tylko lokalnie) i ustawia HTTPS dla `update.themurphybot.com` (nginx + certbot, a gdy nie ma nginx – Caddy).
+
+Sprawdzenie: `curl https://update.themurphybot.com/health`
+
+Aktualizacja serwera do nowej wersji z GitHuba: uruchom tę samą komendę jeszcze raz (zrobi `git pull` i przebuduje kontener).
 ## Źródła
 
 | Źródło | Co daje | Klucz |
@@ -16,7 +32,12 @@ Autor: [Oskar Trzaskawka](https://github.com/OskarTrzaskawka) · Pomoc: [Discord
 | MalwareBazaar (abuse.ch) | SHA-256 próbek malware, pełna historia + nowości | `ABUSECH_KEY` |
 | ThreatFox (abuse.ch) | SHA-256 + złośliwe domeny i adresy | `ABUSECH_KEY` |
 | URLhaus (abuse.ch) | adresy rozsyłające malware (ochrona WWW) | `ABUSECH_KEY` |
-| MalShare | dzienne listy SHA-256 | – |
+| MalShare | dzienne listy SHA-256 | – (opcjonalnie `MALSHARE_KEY`) |
+| AlienVault OTX | SHA-256, MD5, domeny, adresy | `OTX_KEY` (opcjonalnie) |
+| Hybrid Analysis | SHA-256 groźnych próbek z sandboxa | `HYBRID_ANALYSIS_KEY` (opcjonalnie) |
+| CERT Polska | polskie domeny phishingowe (hole.cert.pl) | – |
+| Phishing Army, OpenPhish, Blocklist Project | domeny i adresy phishingowe / ransomware | – |
+| Feodo Tracker, Emerging Threats | adresy IP botnetów | – |
 | VirusShare | listy MD5 (65 536 hashy na listę) | – |
 
 Przy pierwszym uruchomieniu serwer pobiera ok. 1,2 mln SHA-256, ~85 tys. złośliwych adresów WWW
@@ -55,7 +76,7 @@ docker compose up -d --build
 
 # 5. Sprawdź
 docker compose logs -f           # Ctrl+C, żeby wyjść z podglądu
-curl http://localhost:8080/health
+curl http://localhost:7892/health
 ```
 
 Aktualizacja serwera po zmianach w repozytorium:
@@ -76,7 +97,7 @@ Ustaw rekord DNS, np. `updates.twojadomena.pl` → IP VPS, i:
 ```bash
 sudo apt install -y caddy
 echo 'updates.twojadomena.pl {
-    reverse_proxy localhost:8080
+    reverse_proxy localhost:7892
 }' | sudo tee /etc/caddy/Caddyfile
 sudo systemctl reload caddy
 ```
@@ -135,7 +156,7 @@ ABUSECH_KEY=... node src/server.js --once   # jedna aktualizacja i koniec
 | `VIRUSSHARE_LISTS` | 128 | ile najnowszych list MD5 trzymać |
 | `MALSHARE_DAYS` | 30 | ile dni MalShare pobrać na start |
 | `KEEP_DELTAS` | 200 | ile ostatnich paczek różnic w manifeście |
-| `PORT` / `SERVER_PORT` | 8080 | port HTTP |
+| `PORT` / `SERVER_PORT` | 7892 | port HTTP |
 | `DATA_DIR` | `./data` (`/data` w Dockerze) | gdzie trzymać dane |
 | `RATE_LIMIT_PER_MINUTE` | 120 | limit zapytań na IP |
 | `ACCESS_TOKEN` | – | opcjonalny token (nagłówek `X-ZenGuard-Token`) |

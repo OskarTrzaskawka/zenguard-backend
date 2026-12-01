@@ -1,4 +1,4 @@
-// Jedna runda aktualizacji: pobiera wszystkie darmowe źródła i zapisuje nowe paczki.
+// Jedna runda aktualizacji: VPS pobiera wszystkie źródła i zapisuje nowe paczki dla aplikacji.
 const os = require('node:os');
 const path = require('node:path');
 const fsp = require('node:fs/promises');
@@ -7,8 +7,12 @@ const store = require('./store');
 const { log, download, fetchText, head, openText, lines, splitCsv, isSha256, isMd5 } = require('./util');
 
 const tmpFile = () => path.join(os.tmpdir(), `zg-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Parsuje CSV abuse.ch. Zwraca hashe SHA-256 oraz (dla ThreatFox/URLhaus) adresy i domeny. */
+// ======================================================================
+//  abuse.ch: MalwareBazaar, ThreatFox, URLhaus (CSV)
+// ======================================================================
+
 async function parseAbuseCsv(file, out) {
   let hashCol = -1, nameCol = -1, typeCol = -1, urlCol = -1;
   for await (const raw of lines(await openText(file))) {
@@ -26,11 +30,13 @@ async function parseAbuseCsv(file, out) {
       continue;
     }
     const f = splitCsv(line);
-    if (urlCol >= 0) { if (f[urlCol]) out.urls.push(f[urlCol]); continue; }           // URLhaus
-    if (typeCol >= 0) {                                                               // ThreatFox
+    if (urlCol >= 0) { if (f[urlCol]) out.urls.push(f[urlCol]); continue; }          // URLhaus
+    if (typeCol >= 0) {                                                              // ThreatFox
       const t = (f[typeCol] || '').toLowerCase(), v = f[hashCol] || '';
       if (t === 'url') { out.urls.push(v); continue; }
       if (t === 'domain') { out.hosts.push(v.toLowerCase()); continue; }
+      if (t === 'ip:port') { out.hosts.push(v.split(':')[0]); continue; }
+      if (t === 'md5_hash' && isMd5(v)) { out.md5.push(v.toLowerCase()); continue; }
       if (t !== 'sha256_hash') continue;
     }
     const hash = hashCol >= 0 && isSha256(f[hashCol] || '') ? f[hashCol] : f.find(isSha256);
@@ -42,11 +48,15 @@ async function abuseSource(name, url, out) {
   const t = tmpFile();
   try {
     await download(url, t, name);
-    const before = out.sha.length;
+    const b = { sha: out.sha.length, urls: out.urls.length, hosts: out.hosts.length };
     await parseAbuseCsv(t, out);
-    log(`${name}: ${out.sha.length - before} hashy`);
+    log(`${name}: +${out.sha.length - b.sha} SHA-256, +${out.urls.length - b.urls} URL, +${out.hosts.length - b.hosts} domen`);
   } finally { await fsp.rm(t, { force: true }); }
 }
+
+// ======================================================================
+//  MalShare (dzienne listy publiczne + opcjonalnie API z kluczem)
+// ======================================================================
 
 async function malShare(out) {
   const s = store.state;
@@ -58,10 +68,24 @@ async function malShare(out) {
     const txt = await fetchText(`https://malshare.com/daily/${d}/malshare_fileList.${d}.sha256.txt`, 'MalShare');
     for (const l of txt.split('\n')) { const h = l.trim(); if (isSha256(h)) out.sha.push([h, 'MalShare.Malware']); }
     s.malShareDays.push(d);
+    await sleep(500);
   }
   s.malShareDays = s.malShareDays.sort().slice(-90);
   log(`MalShare: ${days.length} nowych dni`);
+
+  if (cfg.malShareKey) {
+    const res = await fetch(`https://malshare.com/api.php?api_key=${encodeURIComponent(cfg.malShareKey)}&action=getlist`, { headers: { 'User-Agent': cfg.userAgent } });
+    if (!res.ok) throw new Error(`MalShare API: HTTP ${res.status}`);
+    const list = await res.json();
+    let n = 0;
+    for (const x of list) { if (isSha256(x.sha256 || '')) { out.sha.push([x.sha256, 'MalShare.Malware']); n++; } }
+    log(`MalShare API: ${n} SHA-256`);
+  }
 }
+
+// ======================================================================
+//  VirusShare (listy MD5)
+// ======================================================================
 
 const vsUrl = (n) => `https://virusshare.com/hashfiles/VirusShare_${String(n).padStart(5, '0')}.md5`;
 
@@ -79,11 +103,80 @@ async function virusShare() {
     vs.done.push(n);
     await store.save();
     log(`VirusShare ${n}: ${hashes.length} MD5`);
-    await new Promise((r) => setTimeout(r, 1500)); // grzecznie wobec serwera VirusShare
+    await sleep(1500); // grzecznie wobec serwera VirusShare
   }
-  if (wanted.length) await store.finishMd5();
   return added;
 }
+
+// ======================================================================
+//  AlienVault OTX (opcjonalnie, klucz OTX_KEY)
+// ======================================================================
+
+async function otx(out) {
+  const s = store.state;
+  const since = s.otxSince || new Date(Date.now() - cfg.otxDays * 864e5).toISOString();
+  let url = `https://otx.alienvault.com/api/v1/pulses/subscribed?limit=50&modified_since=${encodeURIComponent(since)}`;
+  let pages = 0, n = 0;
+  const started = new Date().toISOString();
+  while (url && pages < 300) {
+    const res = await fetch(url, { headers: { 'X-OTX-API-KEY': cfg.otxKey, 'User-Agent': cfg.userAgent } });
+    if (!res.ok) throw new Error(`OTX: HTTP ${res.status}`);
+    const j = await res.json();
+    for (const p of j.results || []) {
+      for (const i of p.indicators || []) {
+        const t = i.type, v = String(i.indicator || '').trim();
+        if (t === 'FileHash-SHA256' && isSha256(v)) { out.sha.push([v, 'OTX.Malware']); n++; }
+        else if (t === 'FileHash-MD5' && isMd5(v)) { out.md5.push(v.toLowerCase()); n++; }
+        else if (t === 'domain' || t === 'hostname') { out.hosts.push(v.toLowerCase()); n++; }
+        else if (t === 'URL') { out.urls.push(v); n++; }
+      }
+    }
+    url = j.next || null;
+    pages++;
+    await sleep(300);
+  }
+  s.otxSince = started;
+  log(`AlienVault OTX: ${n} wskaźników (${pages} stron)`);
+}
+
+// ======================================================================
+//  Hybrid Analysis (opcjonalnie, klucz HYBRID_ANALYSIS_KEY)
+// ======================================================================
+
+async function hybridAnalysis(out) {
+  const res = await fetch('https://www.hybrid-analysis.com/api/v2/feed/latest', {
+    headers: { 'api-key': cfg.hybridKey, 'User-Agent': 'Falcon Sandbox', accept: 'application/json' },
+  });
+  if (!res.ok) throw new Error(`Hybrid Analysis: HTTP ${res.status}`);
+  const j = await res.json();
+  let n = 0;
+  for (const d of j.data || []) {
+    const malicious = d.verdict === 'malicious' || (d.threat_score ?? 0) >= 70;
+    if (malicious && isSha256(d.sha256 || '')) { out.sha.push([d.sha256, d.vx_family || 'HybridAnalysis.Malware']); n++; }
+  }
+  log(`Hybrid Analysis: ${n} SHA-256`);
+}
+
+// ======================================================================
+//  Listy stron (ochrona WWW): CERT Polska, Phishing Army, OpenPhish, Blocklist Project, botnety
+// ======================================================================
+
+async function webList(name, url, kind, out) {
+  const txt = await fetchText(url, name);
+  let n = 0;
+  for (const raw of txt.split('\n')) {
+    let l = raw.trim();
+    if (!l || l[0] === '#' || l[0] === '!' || l[0] === ';') continue;
+    const parts = l.split(/\s+/);
+    if (parts.length > 1 && /^(0\.0\.0\.0|127\.0\.0\.1)$/.test(parts[0])) l = parts[1]; // format hosts
+    else l = parts[0];
+    if (kind === 'url') out.urls.push(l); else out.hosts.push(l.toLowerCase());
+    n++;
+  }
+  log(`${name}: ${n}`);
+}
+
+// ======================================================================
 
 let running = false;
 
@@ -91,10 +184,13 @@ async function runUpdate() {
   if (running) return { skipped: true };
   running = true;
   const s = store.state;
-  const out = { sha: [], urls: [], hosts: [] };
+  const out = { sha: [], md5: [], urls: [], hosts: [] };
   const errors = [];
-  const step = async (name, fn) => { try { await fn(); } catch (e) { errors.push(`${name}: ${e.message}`); log(`BŁĄD ${name}: ${e.message}`); } };
+  const step = async (name, fn) => {
+    try { await fn(); } catch (e) { errors.push(`${name}: ${e.message}`); log(`BŁĄD ${name}: ${e.message}`); }
+  };
   try {
+    // --- pliki ---
     if (cfg.abuseKey) {
       const k = encodeURIComponent(cfg.abuseKey);
       await step('MalwareBazaar', async () => {
@@ -110,11 +206,30 @@ async function runUpdate() {
       log('UWAGA: brak ABUSECH_KEY – pomijam MalwareBazaar, ThreatFox i URLhaus');
     }
     await step('MalShare', () => malShare(out));
+    if (cfg.otxKey) await step('AlienVault OTX', () => otx(out));
+    if (cfg.hybridKey) await step('Hybrid Analysis', () => hybridAnalysis(out));
 
+    // --- strony WWW ---
+    if (cfg.webCertPl) await step('CERT Polska', () => webList('CERT Polska', 'https://hole.cert.pl/domains/v2/domains.txt', 'host', out));
+    if (cfg.webPhishingArmy) await step('Phishing Army', () => webList('Phishing Army', 'https://phishing.army/download/phishing_army_blocklist.txt', 'host', out));
+    if (cfg.webOpenPhish) await step('OpenPhish', () => webList('OpenPhish', 'https://openphish.com/feed.txt', 'url', out));
+    if (cfg.webBlocklistProject) {
+      await step('Blocklist Project (phishing)', () => webList('Blocklist Project phishing', 'https://blocklistproject.github.io/Lists/alt-version/phishing-nl.txt', 'host', out));
+      await step('Blocklist Project (ransomware)', () => webList('Blocklist Project ransomware', 'https://blocklistproject.github.io/Lists/alt-version/ransomware-nl.txt', 'host', out));
+    }
+    if (cfg.webBigMalwareList) await step('Blocklist Project (malware)', () => webList('Blocklist Project malware', 'https://blocklistproject.github.io/Lists/alt-version/malware-nl.txt', 'host', out));
+    if (cfg.webBotnetIps) {
+      await step('Feodo Tracker', () => webList('Feodo Tracker', 'https://feodotracker.abuse.ch/downloads/ipblocklist.txt', 'host', out));
+      await step('Emerging Threats', () => webList('Emerging Threats', 'https://rules.emergingthreats.net/blockrules/compromised-ips.txt', 'host', out));
+    }
+
+    // --- zapis ---
     const addedSha = await store.addSha(out.sha);
-    if (out.urls.length || out.hosts.length) await store.setWeb(out.urls, out.hosts);
     let addedMd5 = 0;
-    await step('VirusShare', async () => { addedMd5 = await virusShare(); });
+    if (out.md5.length) addedMd5 += await store.addMd5List([...new Set(out.md5)]);
+    if (out.urls.length || out.hosts.length) await store.setWeb(out.urls, out.hosts);
+    await step('VirusShare', async () => { addedMd5 += await virusShare(); });
+    await store.finishMd5();
 
     s.lastRun = new Date().toISOString();
     s.lastError = errors.length ? errors.join(' | ') : null;

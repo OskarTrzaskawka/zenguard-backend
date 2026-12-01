@@ -8,8 +8,10 @@ const store = require('./store');
 const { runUpdate, isRunning } = require('./update');
 const { log } = require('./util');
 
-const hits = new Map(); // limit zapytań per IP
+const hits = new Map();      // limit zapytań per IP (na minutę)
+const fullHits = new Map();  // limit pobrań pełnych zrzutów per IP (na godzinę)
 setInterval(() => hits.clear(), 60_000).unref();
+setInterval(() => fullHits.clear(), 3_600_000).unref();
 
 function send(res, code, body, headers = {}) {
   const data = typeof body === 'string' ? body : JSON.stringify(body);
@@ -19,7 +21,8 @@ function send(res, code, body, headers = {}) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').toString().split(',')[0].trim();
+    // za Cloudflare prawdziwe IP jest w CF-Connecting-IP, za nginx/Caddy w X-Forwarded-For
+    const ip = (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').toString().split(',')[0].trim();
     const n = (hits.get(ip) || 0) + 1;
     hits.set(ip, n);
     if (n > cfg.rateLimit) return send(res, 429, { error: 'too many requests' }, { 'Retry-After': '60' });
@@ -37,6 +40,11 @@ const server = http.createServer(async (req, res) => {
     if (m && req.method === 'GET') {
       const p = store.filePath(m[1]);
       if (!p) return send(res, 404, { error: 'not found' });
+      if (m[1].includes('-full-')) {
+        const f = (fullHits.get(ip) || 0) + 1;
+        fullHits.set(ip, f);
+        if (f > cfg.fullDownloadsPerHour) return send(res, 429, { error: 'too many full downloads' }, { 'Retry-After': '3600' });
+      }
       const st = fs.statSync(p);
       res.writeHead(200, {
         'Content-Type': 'application/gzip',

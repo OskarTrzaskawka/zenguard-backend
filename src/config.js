@@ -2,32 +2,48 @@
 const path = require('node:path');
 
 const int = (v, d) => (v !== undefined && v !== '' && !isNaN(+v) ? +v : d);
+const bool = (v, d) => (v === undefined || v === '' ? d : /^(1|true|yes|tak|on)$/i.test(v));
+const str = (v) => (v || '').trim();
 
 module.exports = {
-  // Pterodactyl podaje port w SERVER_PORT, Docker zwykle w PORT.
-  port: int(process.env.SERVER_PORT ?? process.env.PORT, 8080),
+  // Pterodactyl podaje port w SERVER_PORT, Docker w PORT.
+  port: int(process.env.SERVER_PORT ?? process.env.PORT, 7892),
   host: process.env.HOST || '0.0.0.0',
   dataDir: path.resolve(process.env.DATA_DIR || path.join(__dirname, '..', 'data')),
+  publicUrl: str(process.env.PUBLIC_URL),
 
-  // Klucz abuse.ch – NIGDY nie trafia do aplikacji klienckiej, zostaje tylko na serwerze.
-  abuseKey: (process.env.ABUSECH_KEY || '').trim(),
+  // ---- Klucze API (zostają TYLKO na serwerze, nigdy nie trafiają do aplikacji) ----
+  abuseKey: str(process.env.ABUSECH_KEY),            // MalwareBazaar + ThreatFox + URLhaus
+  otxKey: str(process.env.OTX_KEY),                  // AlienVault OTX (opcjonalnie)
+  hybridKey: str(process.env.HYBRID_ANALYSIS_KEY),   // Hybrid Analysis (opcjonalnie)
+  malShareKey: str(process.env.MALSHARE_KEY),        // MalShare API (opcjonalnie)
 
-  // Co ile minut sprawdzać źródła (abuse.ch generuje "recent" co 5 min, pełne zrzuty co godzinę).
+  // ---- Harmonogram ----
   intervalMinutes: Math.max(10, int(process.env.UPDATE_INTERVAL_MINUTES, 60)),
 
-  // Ile najnowszych list VirusShare (MD5, 65 536 hashy każda) trzymać.
+  // ---- Bazy plików ----
   virusShareLists: Math.max(0, int(process.env.VIRUSSHARE_LISTS, 128)),
-  // Ile dni wstecz pobrać z MalShare przy pierwszym uruchomieniu.
   malShareDays: Math.max(0, int(process.env.MALSHARE_DAYS, 30)),
+  otxDays: Math.max(1, int(process.env.OTX_DAYS, 30)),
 
-  // Ile ostatnich paczek różnic pokazywać w manifeście (starsze klienty pobiorą pełny zrzut).
+  // ---- Ochrona WWW ----
+  webCertPl: bool(process.env.WEB_CERT_PL, true),
+  webPhishingArmy: bool(process.env.WEB_PHISHING_ARMY, true),
+  webOpenPhish: bool(process.env.WEB_OPENPHISH, true),
+  webBlocklistProject: bool(process.env.WEB_BLOCKLIST_PROJECT, true),
+  webBotnetIps: bool(process.env.WEB_BOTNET_IPS, true),
+  // lista "malware" z Blocklist Project ma ~2,6 mln domen i więcej fałszywych alarmów – domyślnie wyłączona
+  webBigMalwareList: bool(process.env.WEB_BIG_MALWARE_LIST, false),
+
+  // ---- Paczki dla klientów ----
   keepDeltas: Math.max(10, int(process.env.KEEP_DELTAS, 200)),
 
-  // Opcjonalny token: jeśli ustawiony, klient musi wysłać nagłówek X-ZenGuard-Token.
-  accessToken: (process.env.ACCESS_TOKEN || '').trim(),
-
-  // Limit zapytań na IP na minutę (ochrona przed nadużyciem).
-  rateLimit: Math.max(10, int(process.env.RATE_LIMIT_PER_MINUTE, 120)),
+  // ---- Ochrona serwera ----
+  accessToken: str(process.env.ACCESS_TOKEN),
+  // Aplikacja przy aktualizacji wysyła 1 zapytanie o manifest + kilka o paczki, więc 30/min to duży zapas.
+  rateLimit: Math.max(5, int(process.env.RATE_LIMIT_PER_MINUTE, 30)),
+  // Limit pełnych zrzutów (duże pliki) na IP na godzinę – chroni łącze VPS przed nadużyciem.
+  fullDownloadsPerHour: Math.max(1, int(process.env.FULL_DOWNLOADS_PER_HOUR, 6)),
 
   userAgent: 'ZenGuard-Backend/1.0 (+https://github.com/OskarTrzaskawka)',
 };
