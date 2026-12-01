@@ -4,13 +4,14 @@ services:
     container_name: zenguard-backend
     restart: unless-stopped
     env_file: .env
+    # Sieć hosta: kontener korzysta bezpośrednio z internetu VPS. Omija to zapory, które blokują
+    # ruch wychodzący z sieci Dockera (np. domyślne reguły iptables w Oracle Cloud).
+    network_mode: host
     environment:
-      PORT: 7892
+      # Serwer słucha tylko lokalnie; z internetu ruch idzie przez nginx/Caddy (HTTPS) na update.themurphybot.com.
+      HOST: 127.0.0.1
+      PORT: ${PUBLIC_PORT:-7777}
       DATA_DIR: /data
-    # Port dostępny tylko lokalnie – z internetu ruch idzie przez nginx/Caddy (HTTPS) na update.themurphybot.com.
-    # Żeby wystawić go bezpośrednio (bez domeny), zmień na "7892:7892".
-    ports:
-      - "127.0.0.1:${PUBLIC_PORT:-7892}:7892"
     volumes:
       - zenguard-data:/data
     mem_limit: 1g
