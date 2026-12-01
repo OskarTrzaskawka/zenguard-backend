@@ -13,8 +13,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 //  abuse.ch: MalwareBazaar, ThreatFox, URLhaus (CSV)
 // ======================================================================
 
+// Próbki na Androida (APK/DEX) trafiają do osobnej bazy dla telefonów, reszta do bazy na komputer.
+const isAndroidType = (t) => /^(apk|dex|xapk|apks)$/i.test((t || '').trim());
+const isAndroidFamily = (m) => /^apk\./i.test((m || '').trim()); // ThreatFox: "apk.hydra", "win.agenttesla"
+
 async function parseAbuseCsv(file, out) {
-  let hashCol = -1, nameCol = -1, typeCol = -1, urlCol = -1;
+  let hashCol = -1, nameCol = -1, typeCol = -1, urlCol = -1, fileTypeCol = -1, familyCol = -1;
   for await (const raw of lines(await openText(file))) {
     const line = raw.trim();
     if (!line) continue;
@@ -26,6 +30,8 @@ async function parseAbuseCsv(file, out) {
         nameCol = find('signature', 'malware_printable');
         typeCol = find('ioc_type');
         urlCol = find('url');
+        fileTypeCol = find('file_type_guess', 'file_type');
+        familyCol = find('fk_malware', 'malware');
       }
       continue;
     }
@@ -40,7 +46,10 @@ async function parseAbuseCsv(file, out) {
       if (t !== 'sha256_hash') continue;
     }
     const hash = hashCol >= 0 && isSha256(f[hashCol] || '') ? f[hashCol] : f.find(isSha256);
-    if (hash) out.sha.push([hash, nameCol >= 0 ? f[nameCol] : null]);
+    if (!hash) continue;
+    const entry = [hash, nameCol >= 0 ? f[nameCol] : null];
+    const android = (fileTypeCol >= 0 && isAndroidType(f[fileTypeCol])) || (familyCol >= 0 && isAndroidFamily(f[familyCol]));
+    (android ? out.android : out.sha).push(entry);
   }
 }
 
@@ -48,9 +57,9 @@ async function abuseSource(name, url, out) {
   const t = tmpFile();
   try {
     await download(url, t, name);
-    const b = { sha: out.sha.length, urls: out.urls.length, hosts: out.hosts.length };
+    const b = { sha: out.sha.length, android: out.android.length, urls: out.urls.length, hosts: out.hosts.length };
     await parseAbuseCsv(t, out);
-    log(`${name}: +${out.sha.length - b.sha} SHA-256, +${out.urls.length - b.urls} URL, +${out.hosts.length - b.hosts} domen`);
+    log(`${name}: +${out.sha.length - b.sha} SHA-256 (PC), +${out.android.length - b.android} Android, +${out.urls.length - b.urls} URL, +${out.hosts.length - b.hosts} domen`);
   } finally { await fsp.rm(t, { force: true }); }
 }
 
@@ -152,7 +161,10 @@ async function hybridAnalysis(out) {
   let n = 0;
   for (const d of j.data || []) {
     const malicious = d.threat_level_human === 'malicious' || d.verdict === 'malicious' || (d.threat_score ?? 0) >= 70;
-    if (malicious && isSha256(d.sha256 || '')) { out.sha.push([d.sha256, d.vx_family || 'ZG.Malware.Generic']); n++; }
+    if (!malicious || !isSha256(d.sha256 || '')) continue;
+    const android = /android|apk/i.test(`${d.type || ''} ${d.type_short || ''} ${d.environment_description || ''}`);
+    (android ? out.android : out.sha).push([d.sha256, d.vx_family || 'ZG.Malware.Generic']);
+    n++;
   }
   log(`Hybrid Analysis: ${n} SHA-256`);
 }
@@ -184,7 +196,7 @@ async function runUpdate() {
   if (running) return { skipped: true };
   running = true;
   const s = store.state;
-  const out = { sha: [], md5: [], urls: [], hosts: [] };
+  const out = { sha: [], android: [], md5: [], urls: [], hosts: [] };
   const errors = [];
   const step = async (name, fn) => {
     try { await fn(); } catch (e) { errors.push(`${name}: ${e.message}`); log(`BŁĄD ${name}: ${e.message}`); }
@@ -194,13 +206,14 @@ async function runUpdate() {
     if (cfg.abuseKey) {
       const k = encodeURIComponent(cfg.abuseKey);
       await step('MalwareBazaar', async () => {
-        await abuseSource('MalwareBazaar', `https://mb-api.abuse.ch/v2/files/exports/${k}/${s.bazaarFullDone ? 'recent.csv' : 'full.csv.zip'}`, out);
+        await abuseSource('MalwareBazaar', `https://mb-api.abuse.ch/v2/files/exports/${k}/${s.bazaarFullDone && s.androidBootstrapDone ? 'recent.csv' : 'full.csv.zip'}`, out);
         s.bazaarFullDone = true;
       });
       await step('ThreatFox', async () => {
-        await abuseSource('ThreatFox', `https://threatfox-api.abuse.ch/v2/files/exports/${k}/${s.threatFoxFullDone ? 'recent.csv' : 'full.csv.zip'}`, out);
+        await abuseSource('ThreatFox', `https://threatfox-api.abuse.ch/v2/files/exports/${k}/${s.threatFoxFullDone && s.androidBootstrapDone ? 'recent.csv' : 'full.csv.zip'}`, out);
         s.threatFoxFullDone = true;
       });
+      if (s.bazaarFullDone && s.threatFoxFullDone) s.androidBootstrapDone = true;
       await step('URLhaus', () => abuseSource('URLhaus', `https://urlhaus-api.abuse.ch/v2/files/exports/${k}/recent.csv`, out));
     } else {
       log('UWAGA: brak ABUSECH_KEY – pomijam MalwareBazaar, ThreatFox i URLhaus');
@@ -225,6 +238,7 @@ async function runUpdate() {
 
     // --- zapis ---
     const addedSha = await store.addSha(out.sha);
+    const addedAndroid = await store.addAndroid(out.android);
     let addedMd5 = 0;
     if (out.md5.length) addedMd5 += await store.addMd5List([...new Set(out.md5)]);
     if (out.urls.length || out.hosts.length) await store.setWeb(out.urls, out.hosts);
@@ -234,8 +248,8 @@ async function runUpdate() {
     s.lastRun = new Date().toISOString();
     s.lastError = errors.length ? errors.join(' | ') : null;
     await store.save();
-    log(`Aktualizacja: +${addedSha} SHA-256, +${addedMd5} MD5, WWW ${s.web.count}, błędy: ${errors.length}`);
-    return { addedSha, addedMd5, errors };
+    log(`Aktualizacja: PC +${addedSha} SHA-256, +${addedMd5} MD5 · Android +${addedAndroid} (razem ${s.android.count}) · WWW ${s.web.count}, błędy: ${errors.length}`);
+    return { addedSha, addedAndroid, addedMd5, errors };
   } finally { running = false; }
 }
 

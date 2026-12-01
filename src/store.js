@@ -2,6 +2,7 @@
 //
 // SHA-256: każda aktualizacja z nowymi hashami tworzy paczkę "sha256-delta-<seq>.txt.gz".
 //          Pełny zrzut = sklejone wszystkie paczki (gzip wielosegmentowy).
+// Android: osobna baza dla telefonów (APK/DEX) – "android-delta-<seq>.txt.gz", format jak SHA-256.
 // MD5:     każda lista VirusShare to jedna paczka "md5-delta-<seq>.txt.gz".
 // WWW:     pełna lista złośliwych adresów/domen odświeżana przy każdej aktualizacji.
 const fs = require('node:fs');
@@ -16,6 +17,8 @@ const statePath = path.join(cfg.dataDir, 'state.json');
 const state = {
   sha: { seq: 0, count: 0, full: null },
   md5: { seq: 0, count: 0, full: null },
+  android: { seq: 0, count: 0, full: null },
+  androidBootstrapDone: false,
   web: { seq: 0, count: 0, file: null },
   virusShare: { latest: 511, done: [] },
   malShareDays: [],
@@ -28,6 +31,7 @@ const state = {
 
 // Zbiór znanych SHA-256 (64-bitowy prefiks jako BigInt → mało pamięci, kolizje praktycznie niemożliwe).
 const knownSha = new Set();
+const knownAndroid = new Set();
 let md5Dirty = false;
 const key = (hex) => BigInt('0x' + hex.slice(0, 16));
 
@@ -41,7 +45,14 @@ async function init() {
       if (h.length === 64) knownSha.add(key(h));
     }
   }
-  log(`store: ${knownSha.size} znanych SHA-256, md5 seq ${state.md5.seq}`);
+  for (const f of await deltaFiles('android')) {
+    for await (const l of lines(await openText(f))) {
+      const h = l.slice(0, 64);
+      if (h.length === 64) knownAndroid.add(key(h));
+    }
+  }
+  if (!state.android) state.android = { seq: 0, count: 0, full: null };
+  log(`store: ${knownSha.size} znanych SHA-256 (PC), ${knownAndroid.size} Android, md5 seq ${state.md5.seq}`);
 }
 
 async function save() {
@@ -60,23 +71,28 @@ async function deltaFiles(kind) {
     .map((x) => path.join(filesDir, x.n));
 }
 
-/** Dodaje nowe SHA-256 (pomija znane). Zwraca liczbę dodanych. */
-async function addSha(entries /* Array<[hex, name]> */) {
+/** Dodaje nowe SHA-256 do wybranej bazy (pomija znane). Zwraca liczbę dodanych. */
+async function addHashes(kind, s, known, entries /* Array<[hex, name]> */) {
   const fresh = [];
   for (const [hex, name] of entries) {
     const h = hex.toLowerCase();
     const k = key(h);
-    if (knownSha.has(k)) continue;
-    knownSha.add(k);
+    if (known.has(k)) continue;
+    known.add(k);
     fresh.push(name && name !== 'n/a' ? `${h};${name.replace(/[\r\n;]/g, ' ')}` : h);
   }
   if (fresh.length === 0) return 0;
-  state.sha.seq++;
-  state.sha.count += fresh.length;
-  await writeGz(path.join(filesDir, `sha256-delta-${state.sha.seq}.txt.gz`), fresh);
-  await rebuildFull('sha256', state.sha);
+  s.seq++;
+  s.count += fresh.length;
+  await writeGz(path.join(filesDir, `${kind}-delta-${s.seq}.txt.gz`), fresh);
+  await rebuildFull(kind, s);
   return fresh.length;
 }
+
+/** Baza na komputer (Windows). */
+const addSha = (entries) => addHashes('sha256', state.sha, knownSha, entries);
+/** Baza na telefon (Android: APK/DEX). */
+const addAndroid = (entries) => addHashes('android', state.android, knownAndroid, entries);
 
 /** Dodaje jedną listę MD5 (VirusShare) jako paczkę. */
 async function addMd5List(hashes) {
@@ -133,6 +149,8 @@ async function manifest() {
     generated: state.lastRun,
     sha256: await pack('sha256', state.sha),
     md5: await pack('md5', state.md5),
+    // osobna, mała baza dla aplikacji na Androida
+    android: await pack('android', state.android),
     web: { seq: state.web.seq, count: state.web.count, file: state.web.file },
   };
 }
@@ -143,4 +161,4 @@ function filePath(name) {
   return fs.existsSync(p) ? p : null;
 }
 
-module.exports = { state, init, save, addSha, addMd5List, finishMd5, setWeb, manifest, filePath };
+module.exports = { state, init, save, addSha, addAndroid, addMd5List, finishMd5, setWeb, manifest, filePath };

@@ -53,6 +53,17 @@ i `VIRUSSHARE_LISTS` list MD5 (domyślnie 128 ≈ 8,4 mln). Pierwsza runda trwa 
 
 Format plików: SHA-256 `hash;nazwa`, MD5 `hash`, WWW `u adres` / `h domena`, po jednym w linii (gzip).
 
+### Dwie osobne bazy: komputer i telefon
+
+| Klucz w manifeście | Dla kogo | Zawartość |
+|---|---|---|
+| `sha256` + `md5` | ZenGuard na Windows | próbki na komputer (EXE, DLL, skrypty…) + listy MD5 |
+| `android` | ZenGuard na Androida | tylko próbki APK/DEX (typ pliku z MalwareBazaar, rodziny `apk.*` z ThreatFox, analizy Android z Hybrid Analysis) |
+
+Dzięki temu telefon pobiera małą bazę (zamiast ~190 MB), a komputer nie dostaje próbek, których i tak nie uruchomi.
+Po aktualizacji serwera do tej wersji pierwsza runda jednorazowo pobiera ponownie pełne eksporty MalwareBazaar i ThreatFox,
+żeby zbudować bazę Android z całej historii.
+
 ---
 
 ## Instalacja na VPS (Docker) – zalecana
