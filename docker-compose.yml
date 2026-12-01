@@ -1,0 +1,15 @@
+services:
+  zenguard-backend:
+    build: .
+    container_name: zenguard-backend
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${PUBLIC_PORT:-8080}:8080"
+    volumes:
+      - zenguard-data:/data
+    # Pełne zrzuty abuse.ch są duże; 1 GB RAM wystarcza z zapasem
+    mem_limit: 1g
+
+volumes:
+  zenguard-data:

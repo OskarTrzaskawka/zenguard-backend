@@ -1,0 +1,19 @@
+{
+  "name": "zenguard-backend",
+  "version": "1.0.0",
+  "description": "ZenGuard update server: periodically collects free malware signature feeds and serves them to ZenGuard clients as full snapshots + deltas.",
+  "main": "src/server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/server.js",
+    "update-once": "node src/server.js --once"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "author": "Oskar Trzaskawka (https://github.com/OskarTrzaskawka)",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "yauzl": "^3.1.3"
+  }
+}
