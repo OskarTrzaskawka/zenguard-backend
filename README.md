@@ -52,6 +52,9 @@ i `VIRUSSHARE_LISTS` list MD5 (domyślnie 128 ≈ 8,4 mln). Pierwsza runda trwa 
 | `GET /v1/files/<plik>` | paczki `.txt.gz` (niezmienne, można je cache'ować) |
 | `GET /v1/stats` | publiczne statystyki dla strony (CORS): aktywne urządzenia (dziś / 30 dni), pobrania, wykryte zagrożenia, wielkość baz |
 | `GET /dl/windows`, `GET /dl/android` | licznik pobrań ze strony + przekierowanie do pliku (`DOWNLOAD_BASE`) |
+| `GET /dl/cleaner` | licznik pobrań ZenCleaner + przekierowanie do `ZenCleaner-Setup.exe` |
+| `GET /v1/cleaner/ping` | ZenCleaner uruchomiony (raz dziennie, do liczby aktywnych użytkowników – tylko skrót HMAC adresu) |
+| `GET /v1/cleaner/freed?b=N` | ZenCleaner zwolnił N bajtów (limit 10 zgłoszeń i 500 GB na urządzenie na godzinę) |
 | `GET /v1/threat?p=windows\|android&n=1` | anonimowy sygnał z aplikacji „wykryto N zagrożeń” (bez nazw plików i skrótów, limit na urządzenie) |
 
 Statystyki nie przechowują adresów IP – tylko skrót HMAC-SHA256 z tajną solą, usuwany po 30 dniach.
