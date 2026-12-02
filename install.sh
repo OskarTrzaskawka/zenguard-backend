@@ -3,7 +3,7 @@
 #
 #   ABUSECH_KEY=twoj_klucz bash install.sh
 #
-# Zmienne (opcjonalne): DOMAIN, PORT, DIR, REPO, OTX_KEY, HYBRID_ANALYSIS_KEY, MALSHARE_KEY
+# Zmienne (opcjonalne): DOMAIN, PORT, DIR, REPO, OTX_KEY, HYBRID_ANALYSIS_KEY, MALSHARE_KEY, FEEDBACK_WEBHOOK
 set -euo pipefail
 
 REPO="${REPO:-https://github.com/OskarTrzaskawka/zenguard-backend.git}"
@@ -38,6 +38,7 @@ setenv() { # setenv NAZWA wartość – ustawia tylko, jeśli podano wartość
 }
 setenv ABUSECH_KEY "${ABUSECH_KEY:-}"
 setenv OTX_KEY "${OTX_KEY:-}"
+setenv FEEDBACK_WEBHOOK "${FEEDBACK_WEBHOOK:-}"
 setenv HYBRID_ANALYSIS_KEY "${HYBRID_ANALYSIS_KEY:-}"
 setenv MALSHARE_KEY "${MALSHARE_KEY:-}"
 setenv PORT "$PORT"

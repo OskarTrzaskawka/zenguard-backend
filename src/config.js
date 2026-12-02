@@ -48,5 +48,10 @@ module.exports = {
   // Skąd strona pobiera instalatory (przekierowanie z /dl/windows i /dl/android po zliczeniu pobrania)
   downloadBase: str(process.env.DOWNLOAD_BASE) || 'https://oskartrzaskawka.github.io/zenguard/download/',
 
+  // ---- Opinie z aplikacji → Discord (adres webhooka zostaje TYLKO tutaj, w .env) ----
+  feedbackWebhook: str(process.env.FEEDBACK_WEBHOOK),
+  feedbackPerHour: Math.max(1, int(process.env.FEEDBACK_PER_HOUR, 4)),            // na jedno IP
+  feedbackGlobalPerHour: Math.max(5, int(process.env.FEEDBACK_GLOBAL_PER_HOUR, 120)),
+
   userAgent: 'ZenGuard-Backend/1.0 (+https://github.com/OskarTrzaskawka)',
 };

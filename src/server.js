@@ -8,6 +8,7 @@ const store = require('./store');
 const { runUpdate, isRunning } = require('./update');
 const { log } = require('./util');
 const stats = require('./stats');
+const feedback = require('./feedback');
 
 // Polityka prywatności (wymagana przez Chrome Web Store i Microsoft Edge Add-ons).
 const PRIVACY = `<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -19,12 +20,14 @@ const PRIVACY = `<!doctype html><html lang="pl"><head><meta charset="utf-8"><met
 <p>Rozszerzenie przechowuje lokalnie w przeglądarce wyłącznie: stan połączenia z aplikacją i liczbę zablokowanych stron. Nie używa plików cookie, analityki ani reklam.</p>
 <p><b>Aplikacja ZenGuard</b> pobiera z serwera aktualizacji wyłącznie bazę zagrożeń. Serwer nie przechowuje adresu IP. Do publicznych statystyk (liczba aktywnych urządzeń) zapisuje jedynie nieodwracalny skrót adresu (HMAC-SHA256 z tajną solą serwera), usuwany po 30 dniach. Po wykryciu zagrożenia aplikacja wysyła anonimowy sygnał „wykryto zagrożenie” z platformą (Windows / Android) – bez nazwy pliku, skrótu pliku, nazwy wykrycia ani danych użytkownika. Aplikacja nie wysyła informacji o plikach, stronach ani użytkowniku.</p>
 <p><b>Program ZenCleaner</b> raz dziennie zgłasza „program uruchomiony” (do liczby aktywnych użytkowników – zapisywany jest tylko nieodwracalny skrót adresu, usuwany po 30 dniach), a po czyszczeniu wysyła samą liczbę zwolnionych bajtów. Bez nazw plików, ścieżek ani danych komputera. Można to wyłączyć w ustawieniach programu.</p>
+<p><b>Opinie</b> wysłane z aplikacji (ZenGuard, ZenCleaner) zawierają tylko wpisaną treść, rodzaj (pomysł/błąd/pochwała), wersję aplikacji i systemu, język oraz kontakt – jeśli użytkownik go poda. Serwer przekazuje je autorowi na prywatny kanał Discord i nie zapisuje adresu IP.</p>
 <p>Kontakt: <a href="https://discord.gg/U5fzuzbgkF">Discord ZenGuard</a> · <a href="https://github.com/OskarTrzaskawka">github.com/OskarTrzaskawka</a></p>
 <h2>English</h2>
 <p><b>The ZenGuard Web Protection extension</b> checks the addresses of pages you open by asking the ZenGuard app running on the same computer (<code>http://localhost:47321</code>). Visited addresses are <b>never sent to the internet</b>, stored or shared.</p>
 <p>The extension stores only the connection state and the number of blocked pages locally in the browser. It uses no cookies, analytics or ads.</p>
 <p><b>The ZenGuard app</b> only downloads the threat database from the update server. The server does not store IP addresses. For public statistics (number of active devices) it keeps only an irreversible hash of the address (HMAC-SHA256 with a secret server salt), deleted after 30 days. When a threat is detected, the app sends an anonymous “threat detected” signal with the platform (Windows / Android) – no file name, file hash, detection name or user data. The app sends no information about files, websites or the user.</p>
 <p><b>The ZenCleaner program</b> reports “program started” once a day (for the number of active users – only an irreversible address hash is kept, deleted after 30 days) and, after cleaning, sends only the number of freed bytes. No file names, paths or computer data. This can be turned off in the program settings.</p>
+<p><b>Feedback</b> sent from the apps (ZenGuard, ZenCleaner) contains only the typed text, its type (idea/bug/praise), app and OS version, language and a contact – only if the user provides one. The server forwards it to the author's private Discord channel and does not store the IP address.</p>
 <p>Contact: <a href="https://discord.gg/U5fzuzbgkF">ZenGuard Discord</a> · <a href="https://github.com/OskarTrzaskawka">github.com/OskarTrzaskawka</a></p>
 </body></html>`;
 
@@ -69,7 +72,7 @@ const server = http.createServer(async (req, res) => {
     const dlc = url.pathname.match(/^\/dl\/cleaner(-android)?$/);
     if (dlc) {
       stats.cleanerDownload(ip, dlc[1] ? 'android' : 'windows');
-      res.writeHead(302, { Location: cfg.downloadBase + (dlc[1] ? 'ZenCleaner-1.0.0.apk' : 'ZenCleaner-Setup.exe'), 'Cache-Control': 'no-store' });
+      res.writeHead(302, { Location: cfg.downloadBase + (dlc[1] ? 'ZenCleaner-1.1.0.apk' : 'ZenCleaner-Setup.exe'), 'Cache-Control': 'no-store' });
       return res.end();
     }
     if (url.pathname === '/v1/cleaner/ping') {
@@ -82,6 +85,11 @@ const server = http.createServer(async (req, res) => {
       if (b > 0) stats.cleanerFreed(ip, Math.floor(b));
       res.writeHead(204, { 'Access-Control-Allow-Origin': '*' });
       return res.end();
+    }
+    // opinia / zgłoszenie błędu z aplikacji → Discord (webhook tylko na serwerze)
+    if (url.pathname === '/v1/feedback') {
+      const [code, body] = await feedback.handle(req, ip);
+      return send(res, code, body);
     }
     // anonimowy sygnał z aplikacji: wykryto zagrożenie (tylko platforma i liczba)
     if (url.pathname === '/v1/threat') {
