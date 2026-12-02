@@ -64,7 +64,7 @@ const server = http.createServer(async (req, res) => {
     const dl = url.pathname.match(/^\/dl\/(windows|android)$/);
     if (dl) {
       stats.download(ip, dl[1]);
-      const file = dl[1] === 'android' ? 'ZenGuard-1.0.0.apk' : 'ZenGuard-Setup.exe';
+      const file = dl[1] === 'android' ? 'ZenGuard-1.1.0.apk' : 'ZenGuard-Setup.exe';
       res.writeHead(302, { Location: cfg.downloadBase + file, 'Cache-Control': 'no-store' });
       return res.end();
     }
