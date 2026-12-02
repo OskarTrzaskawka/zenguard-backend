@@ -7,21 +7,22 @@ const cfg = require('./config');
 const store = require('./store');
 const { runUpdate, isRunning } = require('./update');
 const { log } = require('./util');
+const stats = require('./stats');
 
 // Polityka prywatności (wymagana przez Chrome Web Store i Microsoft Edge Add-ons).
 const PRIVACY = `<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ZenGuard – polityka prywatności / privacy policy</title>
 <style>body{font:16px/1.6 "Segoe UI",system-ui,sans-serif;color:#15181c;max-width:760px;margin:0 auto;padding:32px 20px}h1{font-size:30px;margin:0 0 4px}h2{margin-top:34px;font-size:20px}small{color:#5f6670}a{color:#0b8a5f}</style></head><body>
-<h1>ZenGuard</h1><small>Polityka prywatności · Privacy policy · ostatnia zmiana / last updated: 2026-12-01</small>
+<h1>ZenGuard</h1><small>Polityka prywatności · Privacy policy · ostatnia zmiana / last updated: 2026-12-02</small>
 <h2>Polski</h2>
 <p><b>Rozszerzenie ZenGuard Web Protection</b> sprawdza adresy otwieranych stron, pytając aplikację ZenGuard działającą na tym samym komputerze (adres <code>http://localhost:47321</code>). Adresy odwiedzanych stron <b>nie są wysyłane do internetu</b>, nie są zapisywane ani udostępniane nikomu.</p>
 <p>Rozszerzenie przechowuje lokalnie w przeglądarce wyłącznie: stan połączenia z aplikacją i liczbę zablokowanych stron. Nie używa plików cookie, analityki ani reklam.</p>
-<p><b>Aplikacja ZenGuard</b> pobiera z serwera aktualizacji wyłącznie bazę zagrożeń. Serwer przetwarza adres IP tylko w celu ochrony przed nadużyciami (limit zapytań) i go nie przechowuje. Aplikacja nie wysyła informacji o plikach, stronach ani użytkowniku.</p>
+<p><b>Aplikacja ZenGuard</b> pobiera z serwera aktualizacji wyłącznie bazę zagrożeń. Serwer nie przechowuje adresu IP. Do publicznych statystyk (liczba aktywnych urządzeń) zapisuje jedynie nieodwracalny skrót adresu (HMAC-SHA256 z tajną solą serwera), usuwany po 30 dniach. Po wykryciu zagrożenia aplikacja wysyła anonimowy sygnał „wykryto zagrożenie” z platformą (Windows / Android) – bez nazwy pliku, skrótu pliku, nazwy wykrycia ani danych użytkownika. Aplikacja nie wysyła informacji o plikach, stronach ani użytkowniku.</p>
 <p>Kontakt: <a href="https://discord.gg/U5fzuzbgkF">Discord ZenGuard</a> · <a href="https://github.com/OskarTrzaskawka">github.com/OskarTrzaskawka</a></p>
 <h2>English</h2>
 <p><b>The ZenGuard Web Protection extension</b> checks the addresses of pages you open by asking the ZenGuard app running on the same computer (<code>http://localhost:47321</code>). Visited addresses are <b>never sent to the internet</b>, stored or shared.</p>
 <p>The extension stores only the connection state and the number of blocked pages locally in the browser. It uses no cookies, analytics or ads.</p>
-<p><b>The ZenGuard app</b> only downloads the threat database from the update server. The server processes the IP address solely for abuse protection (rate limiting) and does not store it. The app sends no information about files, websites or the user.</p>
+<p><b>The ZenGuard app</b> only downloads the threat database from the update server. The server does not store IP addresses. For public statistics (number of active devices) it keeps only an irreversible hash of the address (HMAC-SHA256 with a secret server salt), deleted after 30 days. When a threat is detected, the app sends an anonymous “threat detected” signal with the platform (Windows / Android) – no file name, file hash, detection name or user data. The app sends no information about files, websites or the user.</p>
 <p>Contact: <a href="https://discord.gg/U5fzuzbgkF">ZenGuard Discord</a> · <a href="https://github.com/OskarTrzaskawka">github.com/OskarTrzaskawka</a></p>
 </body></html>`;
 
@@ -45,12 +46,38 @@ const server = http.createServer(async (req, res) => {
     if (n > cfg.rateLimit) return send(res, 429, { error: 'too many requests' }, { 'Retry-After': '60' });
 
     const url = new URL(req.url, 'http://x');
+    const platform = /android/i.test(req.headers['user-agent'] || '') || url.searchParams.get('p') === 'android' ? 'android' : 'windows';
+
+    // ---- publiczne statystyki (strona ZenGuard na GitHub Pages) ----
+    if (url.pathname === '/v1/stats') {
+      return send(res, 200, stats.publicStats(), {
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'public, max-age=60',
+      });
+    }
+    // pobranie ze strony: licznik + przekierowanie do pliku
+    const dl = url.pathname.match(/^\/dl\/(windows|android)$/);
+    if (dl) {
+      stats.download(ip, dl[1]);
+      const file = dl[1] === 'android' ? 'ZenGuard-1.0.0.apk' : 'ZenGuard-Setup.exe';
+      res.writeHead(302, { Location: cfg.downloadBase + file, 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    // anonimowy sygnał z aplikacji: wykryto zagrożenie (tylko platforma i liczba)
+    if (url.pathname === '/v1/threat') {
+      const n = Math.max(1, Math.min(20, parseInt(url.searchParams.get('n') || '1', 10) || 1));
+      stats.threat(ip, platform, n);
+      res.writeHead(204, { 'Access-Control-Allow-Origin': '*' });
+      return res.end();
+    }
+
     if (url.pathname === '/health') {
       return send(res, 200, { ok: true, lastRun: store.state.lastRun, updating: isRunning(), lastError: store.state.lastError });
     }
     if (cfg.accessToken && req.headers['x-zenguard-token'] !== cfg.accessToken) return send(res, 401, { error: 'unauthorized' });
 
     if (url.pathname === '/v1/manifest') {
+      stats.seen(ip, platform); // aktywne urządzenie (do statystyk – tylko skrót adresu)
       return send(res, 200, await store.manifest(), { 'Cache-Control': 'no-cache' });
     }
     const m = url.pathname.match(/^\/v1\/files\/([^/]+)$/);
@@ -77,7 +104,7 @@ const server = http.createServer(async (req, res) => {
       return res.end(html);
     }
     if (url.pathname === '/') {
-      return send(res, 200, { name: 'ZenGuard update server', version: '1.0.0', manifest: '/v1/manifest', health: '/health' });
+      return send(res, 200, { name: 'ZenGuard update server', version: '1.0.0', manifest: '/v1/manifest', stats: '/v1/stats', health: '/health' });
     }
     send(res, 404, { error: 'not found' });
   } catch (e) {
@@ -92,6 +119,8 @@ async function main() {
     await runUpdate();
     return;
   }
+  // statystyki zapisywane co 5 minut (i przy każdej aktualizacji bazy)
+  setInterval(() => store.save().catch((e) => log('Zapis statystyk:', e.message)), 5 * 60_000).unref();
   server.listen(cfg.port, cfg.host, () => log(`ZenGuard backend nasłuchuje na ${cfg.host}:${cfg.port}, aktualizacja co ${cfg.intervalMinutes} min`));
 
   // pierwsza aktualizacja zaraz po starcie, potem cyklicznie (z drobnym losowym przesunięciem)
@@ -103,7 +132,10 @@ async function main() {
   loop();
 }
 
-process.on('SIGTERM', () => { log('Zamykanie…'); server.close(() => process.exit(0)); });
+process.on('SIGTERM', () => {
+  log('Zamykanie…');
+  store.save().finally(() => server.close(() => process.exit(0)));
+});
 process.on('SIGINT', () => process.exit(0));
 
 main().catch((e) => { console.error(e); process.exit(1); });

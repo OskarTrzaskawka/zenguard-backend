@@ -50,6 +50,11 @@ i `VIRUSSHARE_LISTS` list MD5 (domyślnie 128 ≈ 8,4 mln). Pierwsza runda trwa 
 | `GET /health` | stan serwera, czas ostatniej aktualizacji, ostatni błąd |
 | `GET /v1/manifest` | numery paczek i nazwy plików (pobiera aplikacja) |
 | `GET /v1/files/<plik>` | paczki `.txt.gz` (niezmienne, można je cache'ować) |
+| `GET /v1/stats` | publiczne statystyki dla strony (CORS): aktywne urządzenia (dziś / 30 dni), pobrania, wykryte zagrożenia, wielkość baz |
+| `GET /dl/windows`, `GET /dl/android` | licznik pobrań ze strony + przekierowanie do pliku (`DOWNLOAD_BASE`) |
+| `GET /v1/threat?p=windows\|android&n=1` | anonimowy sygnał z aplikacji „wykryto N zagrożeń” (bez nazw plików i skrótów, limit na urządzenie) |
+
+Statystyki nie przechowują adresów IP – tylko skrót HMAC-SHA256 z tajną solą, usuwany po 30 dniach.
 
 Format plików: SHA-256 `hash;nazwa`, MD5 `hash`, WWW `u adres` / `h domena`, po jednym w linii (gzip).
 

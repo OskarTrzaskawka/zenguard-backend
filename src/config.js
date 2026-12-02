@@ -45,5 +45,8 @@ module.exports = {
   // Limit pełnych zrzutów (duże pliki) na IP na godzinę – chroni łącze VPS przed nadużyciem.
   fullDownloadsPerHour: Math.max(1, int(process.env.FULL_DOWNLOADS_PER_HOUR, 6)),
 
+  // Skąd strona pobiera instalatory (przekierowanie z /dl/windows i /dl/android po zliczeniu pobrania)
+  downloadBase: str(process.env.DOWNLOAD_BASE) || 'https://oskartrzaskawka.github.io/zenguard/download/',
+
   userAgent: 'ZenGuard-Backend/1.0 (+https://github.com/OskarTrzaskawka)',
 };
