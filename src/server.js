@@ -18,11 +18,13 @@ const PRIVACY = `<!doctype html><html lang="pl"><head><meta charset="utf-8"><met
 <p><b>Rozszerzenie ZenGuard Web Protection</b> sprawdza adresy otwieranych stron, pytając aplikację ZenGuard działającą na tym samym komputerze (adres <code>http://localhost:47321</code>). Adresy odwiedzanych stron <b>nie są wysyłane do internetu</b>, nie są zapisywane ani udostępniane nikomu.</p>
 <p>Rozszerzenie przechowuje lokalnie w przeglądarce wyłącznie: stan połączenia z aplikacją i liczbę zablokowanych stron. Nie używa plików cookie, analityki ani reklam.</p>
 <p><b>Aplikacja ZenGuard</b> pobiera z serwera aktualizacji wyłącznie bazę zagrożeń. Serwer nie przechowuje adresu IP. Do publicznych statystyk (liczba aktywnych urządzeń) zapisuje jedynie nieodwracalny skrót adresu (HMAC-SHA256 z tajną solą serwera), usuwany po 30 dniach. Po wykryciu zagrożenia aplikacja wysyła anonimowy sygnał „wykryto zagrożenie” z platformą (Windows / Android) – bez nazwy pliku, skrótu pliku, nazwy wykrycia ani danych użytkownika. Aplikacja nie wysyła informacji o plikach, stronach ani użytkowniku.</p>
+<p><b>Program ZenCleaner</b> raz dziennie zgłasza „program uruchomiony” (do liczby aktywnych użytkowników – zapisywany jest tylko nieodwracalny skrót adresu, usuwany po 30 dniach), a po czyszczeniu wysyła samą liczbę zwolnionych bajtów. Bez nazw plików, ścieżek ani danych komputera. Można to wyłączyć w ustawieniach programu.</p>
 <p>Kontakt: <a href="https://discord.gg/U5fzuzbgkF">Discord ZenGuard</a> · <a href="https://github.com/OskarTrzaskawka">github.com/OskarTrzaskawka</a></p>
 <h2>English</h2>
 <p><b>The ZenGuard Web Protection extension</b> checks the addresses of pages you open by asking the ZenGuard app running on the same computer (<code>http://localhost:47321</code>). Visited addresses are <b>never sent to the internet</b>, stored or shared.</p>
 <p>The extension stores only the connection state and the number of blocked pages locally in the browser. It uses no cookies, analytics or ads.</p>
 <p><b>The ZenGuard app</b> only downloads the threat database from the update server. The server does not store IP addresses. For public statistics (number of active devices) it keeps only an irreversible hash of the address (HMAC-SHA256 with a secret server salt), deleted after 30 days. When a threat is detected, the app sends an anonymous “threat detected” signal with the platform (Windows / Android) – no file name, file hash, detection name or user data. The app sends no information about files, websites or the user.</p>
+<p><b>The ZenCleaner program</b> reports “program started” once a day (for the number of active users – only an irreversible address hash is kept, deleted after 30 days) and, after cleaning, sends only the number of freed bytes. No file names, paths or computer data. This can be turned off in the program settings.</p>
 <p>Contact: <a href="https://discord.gg/U5fzuzbgkF">ZenGuard Discord</a> · <a href="https://github.com/OskarTrzaskawka">github.com/OskarTrzaskawka</a></p>
 </body></html>`;
 
@@ -61,6 +63,23 @@ const server = http.createServer(async (req, res) => {
       stats.download(ip, dl[1]);
       const file = dl[1] === 'android' ? 'ZenGuard-1.0.0.apk' : 'ZenGuard-Setup.exe';
       res.writeHead(302, { Location: cfg.downloadBase + file, 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    // ZenCleaner: pobranie ze strony, aktywny użytkownik, zwolnione miejsce (same liczby, bez danych komputera)
+    if (url.pathname === '/dl/cleaner') {
+      stats.cleanerDownload(ip);
+      res.writeHead(302, { Location: cfg.downloadBase + 'ZenCleaner-Setup.exe', 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    if (url.pathname === '/v1/cleaner/ping') {
+      stats.cleanerSeen(ip);
+      res.writeHead(204, { 'Access-Control-Allow-Origin': '*' });
+      return res.end();
+    }
+    if (url.pathname === '/v1/cleaner/freed') {
+      const b = Math.max(0, Math.min(Number(url.searchParams.get('b')) || 0, 2 ** 46));
+      if (b > 0) stats.cleanerFreed(ip, Math.floor(b));
+      res.writeHead(204, { 'Access-Control-Allow-Origin': '*' });
       return res.end();
     }
     // anonimowy sygnał z aplikacji: wykryto zagrożenie (tylko platforma i liczba)

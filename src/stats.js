@@ -19,6 +19,12 @@ function s() {
   x.days ||= {};          // { "2026-12-02": { windows: [skróty], android: [skróty] } }
   x.dlSeen ||= {};        // { "2026-12-02": [skrót:platforma] } – jedno pobranie na urządzenie dziennie
   x.history ||= {};       // { "2026-12-02": { windows: n, android: n } } – same liczby, na zawsze
+  // ZenCleaner: osobne liczniki (te same zasady prywatności)
+  x.cleaner ||= {};
+  x.cleaner.downloads ||= 0;
+  x.cleaner.freedBytes ||= 0;
+  x.cleaner.cleanups ||= 0;
+  x.cleaner.days ||= {};  // { "2026-12-02": [skróty] }
   return x;
 }
 
@@ -29,6 +35,7 @@ function prune() {
   const keep = new Set(Array.from({ length: DAYS }, (_, i) => day(new Date(Date.now() - i * 864e5))));
   for (const k of Object.keys(x.days)) if (!keep.has(k)) delete x.days[k];
   for (const k of Object.keys(x.dlSeen)) if (!keep.has(k)) delete x.dlSeen[k];
+  for (const k of Object.keys(x.cleaner.days)) if (!keep.has(k)) delete x.cleaner.days[k];
 }
 
 /** Aplikacja pobrała manifest = urządzenie było dziś aktywne. */
@@ -53,6 +60,41 @@ function download(ip, platform) {
   if (seenToday.includes(key)) return;
   seenToday.push(key);
   x.downloads[platform] = (x.downloads[platform] || 0) + 1;
+}
+
+// ---------------- ZenCleaner ----------------
+
+/** Program ZenCleaner uruchomiony (raz dziennie) = aktywny użytkownik. */
+function cleanerSeen(ip) {
+  const x = s();
+  const list = (x.cleaner.days[day()] ||= []);
+  const h = anon(ip);
+  if (!list.includes(h)) list.push(h);
+}
+
+/** Pobranie instalatora ZenCleaner ze strony – raz na urządzenie dziennie. */
+function cleanerDownload(ip) {
+  const x = s();
+  const seenToday = (x.dlSeen[day()] ||= []);
+  const key = `${anon(ip)}:cleaner`;
+  if (seenToday.includes(key)) return;
+  seenToday.push(key);
+  x.cleaner.downloads += 1;
+}
+
+const freedHits = new Map(); // limit na urządzenie na godzinę: 10 zgłoszeń i 500 GB (ochrona przed nabijaniem)
+setInterval(() => freedHits.clear(), 3_600_000).unref();
+
+/** Anonimowy sygnał: zwolniono N bajtów (bez nazw plików, ścieżek ani danych komputera). */
+function cleanerFreed(ip, bytes) {
+  const h = anon(ip);
+  const used = freedHits.get(h) || { n: 0, b: 0 };
+  if (used.n >= 10) return;
+  const b = Math.max(0, Math.min(bytes, 500 * 2 ** 30 - used.b));
+  freedHits.set(h, { n: used.n + 1, b: used.b + b });
+  const x = s();
+  x.cleaner.freedBytes += b;
+  x.cleaner.cleanups += 1;
 }
 
 const threatHits = new Map(); // limit zgłoszeń na urządzenie na godzinę (ochrona przed nabijaniem)
@@ -95,7 +137,18 @@ function publicStats() {
       websites: st.web?.count || 0,
     },
     lastUpdate: st.lastRun,
+    cleaner: (() => {
+      const all = new Set();
+      for (const v of Object.values(x.cleaner.days)) for (const h of v) all.add(h);
+      return {
+        downloads: x.cleaner.downloads,
+        today: (x.cleaner.days[day()] || []).length,
+        last30Days: all.size,
+        freedBytes: x.cleaner.freedBytes,
+        cleanups: x.cleaner.cleanups,
+      };
+    })(),
   };
 }
 
-module.exports = { seen, download, threat, publicStats };
+module.exports = { seen, download, threat, publicStats, cleanerSeen, cleanerDownload, cleanerFreed };
