@@ -73,13 +73,15 @@ function cleanerSeen(ip) {
 }
 
 /** Pobranie instalatora ZenCleaner ze strony – raz na urządzenie dziennie. */
-function cleanerDownload(ip) {
+function cleanerDownload(ip, platform = 'windows') {
   const x = s();
   const seenToday = (x.dlSeen[day()] ||= []);
-  const key = `${anon(ip)}:cleaner`;
+  const key = `${anon(ip)}:cleaner-${platform}`;
   if (seenToday.includes(key)) return;
   seenToday.push(key);
   x.cleaner.downloads += 1;
+  x.cleaner.byPlatform ||= { windows: 0, android: 0 };
+  x.cleaner.byPlatform[platform] = (x.cleaner.byPlatform[platform] || 0) + 1;
 }
 
 const freedHits = new Map(); // limit na urządzenie na godzinę: 10 zgłoszeń i 500 GB (ochrona przed nabijaniem)
@@ -142,6 +144,8 @@ function publicStats() {
       for (const v of Object.values(x.cleaner.days)) for (const h of v) all.add(h);
       return {
         downloads: x.cleaner.downloads,
+        downloadsWindows: x.cleaner.byPlatform?.windows || 0,
+        downloadsAndroid: x.cleaner.byPlatform?.android || 0,
         today: (x.cleaner.days[day()] || []).length,
         last30Days: all.size,
         freedBytes: x.cleaner.freedBytes,

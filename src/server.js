@@ -66,9 +66,10 @@ const server = http.createServer(async (req, res) => {
       return res.end();
     }
     // ZenCleaner: pobranie ze strony, aktywny użytkownik, zwolnione miejsce (same liczby, bez danych komputera)
-    if (url.pathname === '/dl/cleaner') {
-      stats.cleanerDownload(ip);
-      res.writeHead(302, { Location: cfg.downloadBase + 'ZenCleaner-Setup.exe', 'Cache-Control': 'no-store' });
+    const dlc = url.pathname.match(/^\/dl\/cleaner(-android)?$/);
+    if (dlc) {
+      stats.cleanerDownload(ip, dlc[1] ? 'android' : 'windows');
+      res.writeHead(302, { Location: cfg.downloadBase + (dlc[1] ? 'ZenCleaner-1.0.0.apk' : 'ZenCleaner-Setup.exe'), 'Cache-Control': 'no-store' });
       return res.end();
     }
     if (url.pathname === '/v1/cleaner/ping') {
